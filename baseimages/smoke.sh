@@ -63,6 +63,20 @@ assert machine == want, \"libcugraph.so architecture mismatch\"
       ;;
     node22base)
       run_in "${img}" "node --version && npm --version && node -e \"for (const m of ['express','arangojs','axios','bcrypt','winston']) require(m); console.log('modules ok')\""
+      # Exercise npm's tar creation and extraction through an offline install.
+      run_in "${img}" '
+        set -e
+        work=$(mktemp -d)
+        mkdir "$work/tar-smoke" "$work/app"
+        cd "$work/tar-smoke"
+        npm init --yes >/dev/null
+        printf "%s\n" "module.exports = 42" > index.js
+        archive=$(npm pack --silent)
+        cd "$work/app"
+        npm init --yes >/dev/null
+        npm install --offline --no-audit --no-fund "$work/tar-smoke/$archive"
+        node -e "require(\"node:assert/strict\").equal(require(\"tar-smoke\"), 42)"
+      '
       ;;
     test-service)
       run_in "${img}" "${VENV} && python3 --version && ls /project"

@@ -1,6 +1,7 @@
 FROM ubuntu:24.04
 
 ARG SECURITY_REFRESH=manual
+ARG TAR_VERSION=8.1.4
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -14,17 +15,15 @@ RUN echo "Security refresh: ${SECURITY_REFRESH}" && \
     && /scripts/debinstall.sh \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Node.js 22, then upgrade npm so bundled deps (brace-expansion, tar, minimatch)
-# are versions compatible with current security fixes.
-RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && \
-    apt-get install -y --no-install-recommends nodejs && \
-    npm install -g npm@12.0.1 && \
-    npm cache clean --force && \
-    apt-get upgrade -y && \
-    apt-get clean && rm -rf /var/lib/apt/lists/*
-
-# Patch remaining vulnerable npm-bundled packages for full-image Trivy scans.
-RUN NPM_MODULES=/usr/lib/node_modules/npm/node_modules \
+# Keep the pinned npm and its patched dependencies in the same image layer.
+# Remove npm-tar8.patch when the npm pin bundles a security-fixed tar 8.
+RUN --mount=type=bind,source=npm-tar8.patch,target=/tmp/npm-tar8.patch \
+    curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
+    && apt-get install -y --no-install-recommends nodejs patch \
+    && apt-get upgrade -y \
+    && npm install -g npm@12.0.1 \
+    && NPM_DIR="$(npm root -g)/npm" \
+    && NPM_MODULES="${NPM_DIR}/node_modules" \
     && rm -rf "${NPM_MODULES}/picomatch" \
     && mkdir -p /tmp/picomatch \
     && curl -fsSL https://registry.npmjs.org/picomatch/-/picomatch-4.0.4.tgz -o /tmp/picomatch/picomatch.tgz \
@@ -36,7 +35,7 @@ RUN NPM_MODULES=/usr/lib/node_modules/npm/node_modules \
     && npm init -y >/dev/null 2>&1 \
     && npm install \
         sigstore@4.1.1 \
-        tar@7.5.21 \
+        "tar@${TAR_VERSION}" \
         brace-expansion@5.0.11 \
         ip-address@10.3.1 \
         undici@6.29.1 \
@@ -48,21 +47,23 @@ RUN NPM_MODULES=/usr/lib/node_modules/npm/node_modules \
     && ([ -d node_modules/@gar ] && cp -r node_modules/@gar/. "${NPM_MODULES}/@gar/" || true) \
     && rm -rf "${NPM_MODULES}/tar" "${NPM_MODULES}/brace-expansion" \
         "${NPM_MODULES}/ip-address" "${NPM_MODULES}/undici" \
-        "${NPM_MODULES}/chownr" "${NPM_MODULES}/yallist" \
-        "${NPM_MODULES}/minipass" "${NPM_MODULES}/minizlib" \
         "${NPM_MODULES}/balanced-match" \
     && cp -r node_modules/tar "${NPM_MODULES}/" \
     && cp -r node_modules/brace-expansion "${NPM_MODULES}/" \
     && cp -r node_modules/ip-address "${NPM_MODULES}/" \
     && cp -r node_modules/undici "${NPM_MODULES}/" \
-    && cp -r node_modules/chownr "${NPM_MODULES}/" \
-    && cp -r node_modules/yallist "${NPM_MODULES}/" \
-    && cp -r node_modules/minipass "${NPM_MODULES}/" \
-    && cp -r node_modules/minizlib "${NPM_MODULES}/" \
     && cp -r node_modules/balanced-match "${NPM_MODULES}/" \
     && mkdir -p "${NPM_MODULES}/@isaacs" \
     && ([ -d node_modules/@isaacs ] && cp -r node_modules/@isaacs/. "${NPM_MODULES}/@isaacs/" || true) \
-    && rm -rf /tmp/npm-dep-patch
+    && patch --batch --forward --fuzz=0 --no-backup-if-mismatch \
+        -p1 -d "${NPM_DIR}" -i /tmp/npm-tar8.patch \
+    && sed '/^--- a\//,$d' /tmp/npm-tar8.patch > "${NPM_DIR}/TAR8-PATCH-LICENSE" \
+    && npm ls --global --all tar \
+    && npm cache clean --force \
+    && cd / \
+    && rm -rf /tmp/npm-dep-patch \
+    && apt-get purge -y patch \
+    && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /home/user
 USER user
@@ -72,7 +73,7 @@ RUN npm init -y
 # Security overrides for project node_modules.
 # minimatch@10.2.5 is required with brace-expansion@5.x (minimatch@3 expects the 2.x API).
 RUN npm pkg set "overrides.path-to-regexp=0.1.13" && \
-    npm pkg set "overrides.tar=7.5.21" && \
+    npm pkg set "overrides.tar=${TAR_VERSION}" && \
     npm pkg set "overrides.brace-expansion=5.0.11" && \
     npm pkg set "overrides.minimatch=10.2.5" && \
     npm pkg set "overrides.body-parser=1.20.9" && \
