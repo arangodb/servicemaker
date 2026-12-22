@@ -1,6 +1,8 @@
 FROM arangodb/py12base
 
+# torch 2.16 dropped torch.jit.script, which torch-geometric (<= 2.8.1) still
+# calls at import time. Lift this cap once torch-geometric supports torch 2.16.
 RUN /scripts/prepareuv.sh python-arango phenolrs \
-    torch torch-geometric torchaudio torchvideo
+    "torch<2.16" torch-geometric torchaudio torchvideo
 
 CMD [ "/scripts/entrypoint.sh" ]
