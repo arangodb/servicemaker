@@ -39,6 +39,7 @@ RUN --mount=type=bind,source=npm-tar8.patch,target=/tmp/npm-tar8.patch \
         brace-expansion@5.0.11 \
         ip-address@10.3.1 \
         undici@6.29.1 \
+        http-cache-semantics@4.3.0 \
         --omit=dev --no-package-lock \
     && rm -rf "${NPM_MODULES}/sigstore" "${NPM_MODULES}/@sigstore" \
     && cp -r node_modules/sigstore "${NPM_MODULES}/" \
@@ -47,18 +48,20 @@ RUN --mount=type=bind,source=npm-tar8.patch,target=/tmp/npm-tar8.patch \
     && ([ -d node_modules/@gar ] && cp -r node_modules/@gar/. "${NPM_MODULES}/@gar/" || true) \
     && rm -rf "${NPM_MODULES}/tar" "${NPM_MODULES}/brace-expansion" \
         "${NPM_MODULES}/ip-address" "${NPM_MODULES}/undici" \
-        "${NPM_MODULES}/balanced-match" \
+        "${NPM_MODULES}/balanced-match" "${NPM_MODULES}/http-cache-semantics" \
     && cp -r node_modules/tar "${NPM_MODULES}/" \
     && cp -r node_modules/brace-expansion "${NPM_MODULES}/" \
     && cp -r node_modules/ip-address "${NPM_MODULES}/" \
     && cp -r node_modules/undici "${NPM_MODULES}/" \
     && cp -r node_modules/balanced-match "${NPM_MODULES}/" \
+    && cp -r node_modules/http-cache-semantics "${NPM_MODULES}/" \
     && mkdir -p "${NPM_MODULES}/@isaacs" \
     && ([ -d node_modules/@isaacs ] && cp -r node_modules/@isaacs/. "${NPM_MODULES}/@isaacs/" || true) \
     && patch --batch --forward --fuzz=0 --no-backup-if-mismatch \
         -p1 -d "${NPM_DIR}" -i /tmp/npm-tar8.patch \
     && sed '/^--- a\//,$d' /tmp/npm-tar8.patch > "${NPM_DIR}/TAR8-PATCH-LICENSE" \
     && npm ls --global --all tar \
+    && npm ls --global --all http-cache-semantics \
     && npm cache clean --force \
     && cd / \
     && rm -rf /tmp/npm-dep-patch \
@@ -95,7 +98,7 @@ RUN npm install \
     uuid@9.0.1 \
     dotenv@16.4.5 \
     # HTTP clients
-    axios@1.20.0 \
+    axios@1.21.0 \
     # Validation
     joi@18.3.1 \
     # Logging
