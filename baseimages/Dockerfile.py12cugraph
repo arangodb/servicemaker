@@ -1,7 +1,8 @@
 FROM arangodb/py12base
 
+# numba-cuda imports np.row_stack, removed in NumPy 2.5.
 RUN /scripts/prepareuv.sh --extra-index-url https://pypi.nvidia.com/ \
-   python-arango phenolrs networkx \
+   python-arango phenolrs networkx 'numpy<2.5' \
    cugraph-cu12
 
 # NVIDIA wheels ship libcugraph.so under site-packages; expose those dirs to the linker.
