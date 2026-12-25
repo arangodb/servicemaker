@@ -88,57 +88,6 @@ commands:
             curl https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
             helm version
 
-  build-and-scan-image:
-    description: Build image (optional) and scan with trivy-scan orb
-    parameters:
-      image_name:
-        type: string
-      arch:
-        type: string
-      build_image:
-        type: boolean
-        default: true
-      scan_timeout:
-        type: string
-        default: "60m"
-    steps:
-      - when:
-          condition: << parameters.build_image >>
-          steps:
-            - run:
-                name: Build arangodb/<< parameters.image_name >> (linux/<< parameters.arch >>)
-                command: |
-                  cd baseimages
-                  IMAGE="<< parameters.image_name >>"
-                  PLATFORM="linux/<< parameters.arch >>"
-                  SECURITY_REFRESH="${CIRCLE_BUILD_NUM:-$(date -u +%Y-%m-%d)}"
-                  if [ "${IMAGE}" = "py12cugraph" ] || [ "${IMAGE}" = "py12torch" ]; then
-                    docker build --platform "${PLATFORM}" --pull --build-arg "SECURITY_REFRESH=${SECURITY_REFRESH}" \
-                      -f Dockerfile.py12base -t arangodb/py12base .
-                    docker build --platform "${PLATFORM}" -f "Dockerfile.${IMAGE}" -t "arangodb/${IMAGE}" .
-                  else
-                    docker build --platform "${PLATFORM}" --pull --build-arg "SECURITY_REFRESH=${SECURITY_REFRESH}" \
-                      -f "Dockerfile.${IMAGE}" -t "arangodb/${IMAGE}" .
-                  fi
-                no_output_timeout: << parameters.scan_timeout >>
-      - unless:
-          condition: << parameters.build_image >>
-          steps:
-            - run:
-                name: Pull arangodb/<< parameters.image_name >> (linux/<< parameters.arch >>)
-                command: |
-                  # Bypass mirror.gcr.io for our published images: its cached
-                  # latest can still point to the image from before a rebuild.
-                  SOURCE_IMAGE="registry-1.docker.io/arangodb/<< parameters.image_name >>:latest"
-                  LOCAL_IMAGE="arangodb/<< parameters.image_name >>:latest"
-                  docker pull --platform "linux/<< parameters.arch >>" "${SOURCE_IMAGE}"
-                  # Both Trivy and the in-container scan use this local tag.
-                  docker tag "${SOURCE_IMAGE}" "${LOCAL_IMAGE}"
-                  docker image inspect --format '{{.Id}} {{json .RepoDigests}}' "${LOCAL_IMAGE}"
-      - trivy-scan/scan:
-          <<: *trivy-scan-settings
-          image-ref: arangodb/<< parameters.image_name >>
-
 jobs:
   build-and-test:
     docker:
@@ -227,36 +176,23 @@ jobs:
           when: always
           command: docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}' | grep '^arangodb/' || true
 
+  # Scans the published :latest straight from Docker Hub, so it needs no Docker
+  # daemon and no runner of the image's own architecture.
   security-scan:
     parameters:
       image_name:
         type: string
       arch:
         type: string
-      build_image:
-        type: boolean
-        default: true
     docker:
-      # Keep cimg's default circleci user: a root override prevents the task
-      # agent from starting on our self-hosted privileged runners (EPERM).
-      # setup_docker uses sudo; trivy-scan installs to a user-writable directory.
-      # cimg/base:current is multi-arch (cimg/base:stable is amd64 only).
       - image: cimg/base:current
-    resource_class: arangodb/large-<< parameters.arch >>-privileged
+    resource_class: arangodb/medium-amd64
     steps:
-      - checkout
-      - setup_docker:
-          storage-size: "150G"
-      - build-and-scan-image:
-          image_name: << parameters.image_name >>
-          arch: << parameters.arch >>
-          build_image: << parameters.build_image >>
-      - run:
-          name: In-container scan arangodb/<< parameters.image_name >> (linux/<< parameters.arch >>)
-          command: |
-            chmod +x baseimages/scan_security.sh
-            SCAN_SINGLE_IMAGE=<< parameters.image_name >> IN_CONTAINER_ONLY=1 baseimages/scan_security.sh
-          no_output_timeout: 30m
+      - trivy-scan/scan:
+          <<: *trivy-scan-settings
+          image-ref: docker.io/arangodb/<< parameters.image_name >>:latest
+          image-src: remote
+          platform: linux/<< parameters.arch >>
 
   security-scan-notify:
     docker:
@@ -405,20 +341,13 @@ workflows:
   security-scan-nightly:
     when: << pipeline.parameters.security_scan >>
     jobs:
-      # Parallel jobs, one per image per architecture
+      # Parallel jobs, one per image per architecture. They scan what services
+      # build on. A fresh rebuild would have fixes the published image lacks.
       - security-scan:
           name: << matrix.image_name >>-<< matrix.arch >>
-          build_image: true
           matrix:
             parameters:
-              image_name: [py12base, py12cugraph, py12torch, node22base]
-              arch: [amd64, arm64]
-      - security-scan:
-          name: << matrix.image_name >>-<< matrix.arch >>
-          build_image: false
-          matrix:
-            parameters:
-              image_name: [test-service, test-service-nodejs]
+              image_name: [py12base, py12cugraph, py12torch, node22base, test-service, test-service-nodejs]
               arch: [amd64, arm64]
       - security-scan-notify:
           context:
