@@ -1,6 +1,7 @@
 FROM arangodb/py12base
 
+# torch-geometric still calls torch.jit.script, removed in PyTorch 2.16.
 RUN /scripts/prepareuv.sh python-arango phenolrs \
-    torch torch-geometric torchaudio torchvideo
+    'torch<2.16' torch-geometric torchaudio torchvideo
 
 CMD [ "/scripts/entrypoint.sh" ]
